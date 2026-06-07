@@ -1,0 +1,234 @@
+package com.eggcost.service;
+
+import com.eggcost.dto.IndustryYearlyAvgDTO;
+import com.eggcost.dto.LossWarningDTO;
+import com.eggcost.dto.MonthlyProfitDTO;
+import com.eggcost.entity.Farm;
+import com.eggcost.entity.MonthlyCost;
+import com.eggcost.entity.MonthlyProduction;
+import com.eggcost.repository.FarmRepository;
+import com.eggcost.repository.MonthlyCostRepository;
+import com.eggcost.repository.MonthlyProductionRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.YearMonth;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class ProfitService {
+
+    private final FarmRepository farmRepository;
+    private final MonthlyCostRepository monthlyCostRepository;
+    private final MonthlyProductionRepository monthlyProductionRepository;
+
+    @Value("${app.warning.consecutive-loss-months:3}")
+    private int consecutiveLossThreshold;
+
+    public MonthlyProfitDTO calculateMonthlyProfit(Long farmId, YearMonth month) {
+        Farm farm = farmRepository.findById(farmId).orElseThrow();
+        MonthlyCost cost = monthlyCostRepository.findByFarmIdAndCostMonth(farmId, month).orElse(null);
+        MonthlyProduction production = monthlyProductionRepository.findByFarmIdAndProductionMonth(farmId, month).orElse(null);
+
+        return buildMonthlyProfitDTO(farm, cost, production, month);
+    }
+
+    public List<MonthlyProfitDTO> getFarmProfitCurve(Long farmId) {
+        Farm farm = farmRepository.findById(farmId).orElseThrow();
+        List<MonthlyCost> costs = monthlyCostRepository.findByFarmIdOrderByCostMonthAsc(farmId);
+        List<MonthlyProduction> productions = monthlyProductionRepository.findByFarmIdOrderByProductionMonthAsc(farmId);
+
+        Map<YearMonth, MonthlyCost> costMap = costs.stream()
+                .collect(Collectors.toMap(MonthlyCost::getCostMonth, c -> c));
+        Map<YearMonth, MonthlyProduction> prodMap = productions.stream()
+                .collect(Collectors.toMap(MonthlyProduction::getProductionMonth, p -> p));
+
+        Set<YearMonth> allMonths = new TreeSet<>();
+        allMonths.addAll(costMap.keySet());
+        allMonths.addAll(prodMap.keySet());
+
+        List<MonthlyProfitDTO> result = new ArrayList<>();
+        for (YearMonth month : allMonths) {
+            result.add(buildMonthlyProfitDTO(farm, costMap.get(month), prodMap.get(month), month));
+        }
+        return result;
+    }
+
+    public List<MonthlyProfitDTO> getFarmProfitCurve(Long farmId, YearMonth startMonth, YearMonth endMonth) {
+        Farm farm = farmRepository.findById(farmId).orElseThrow();
+        List<MonthlyCost> costs = monthlyCostRepository.findByFarmIdAndCostMonthBetween(farmId, startMonth, endMonth);
+        List<MonthlyProduction> productions = monthlyProductionRepository.findByFarmIdAndProductionMonthBetween(farmId, startMonth, endMonth);
+
+        Map<YearMonth, MonthlyCost> costMap = costs.stream()
+                .collect(Collectors.toMap(MonthlyCost::getCostMonth, c -> c));
+        Map<YearMonth, MonthlyProduction> prodMap = productions.stream()
+                .collect(Collectors.toMap(MonthlyProduction::getProductionMonth, p -> p));
+
+        Set<YearMonth> allMonths = new TreeSet<>();
+        allMonths.addAll(costMap.keySet());
+        allMonths.addAll(prodMap.keySet());
+
+        List<MonthlyProfitDTO> result = new ArrayList<>();
+        for (YearMonth month : allMonths) {
+            if (!month.isBefore(startMonth) && !month.isAfter(endMonth)) {
+                result.add(buildMonthlyProfitDTO(farm, costMap.get(month), prodMap.get(month), month));
+            }
+        }
+        return result;
+    }
+
+    public List<IndustryYearlyAvgDTO> getIndustryYearlyAverage() {
+        List<Farm> allFarms = farmRepository.findAll();
+        if (allFarms.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<Integer, List<MonthlyProfitDTO>> yearProfitsMap = new HashMap<>();
+
+        for (Farm farm : allFarms) {
+            List<MonthlyProfitDTO> profits = getFarmProfitCurve(farm.getId());
+            for (MonthlyProfitDTO dto : profits) {
+                if (dto.getCostPerJin() != null && dto.getProfitPerJin() != null && dto.getAvgPricePerJin() != null) {
+                    int year = dto.getMonth().getYear();
+                    yearProfitsMap.computeIfAbsent(year, k -> new ArrayList<>()).add(dto);
+                }
+            }
+        }
+
+        List<IndustryYearlyAvgDTO> result = new ArrayList<>();
+        for (Map.Entry<Integer, List<MonthlyProfitDTO>> entry : yearProfitsMap.entrySet()) {
+            List<MonthlyProfitDTO> dtos = entry.getValue();
+            Set<Long> farmIds = dtos.stream().map(MonthlyProfitDTO::getFarmId).collect(Collectors.toSet());
+
+            BigDecimal totalProfit = dtos.stream()
+                    .map(MonthlyProfitDTO::getProfitPerJin)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal totalCost = dtos.stream()
+                    .map(MonthlyProfitDTO::getCostPerJin)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal totalPrice = dtos.stream()
+                    .map(MonthlyProfitDTO::getAvgPricePerJin)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            int count = dtos.size();
+            if (count > 0) {
+                result.add(IndustryYearlyAvgDTO.builder()
+                        .year(entry.getKey())
+                        .avgProfitPerJin(totalProfit.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
+                        .avgCostPerJin(totalCost.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
+                        .avgPricePerJin(totalPrice.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
+                        .farmCount(farmIds.size())
+                        .build());
+            }
+        }
+
+        result.sort(Comparator.comparing(IndustryYearlyAvgDTO::getYear));
+        return result;
+    }
+
+    public List<LossWarningDTO> getLossWarnings() {
+        List<Farm> allFarms = farmRepository.findAll();
+        List<LossWarningDTO> warnings = new ArrayList<>();
+
+        for (Farm farm : allFarms) {
+            List<MonthlyProfitDTO> profits = getFarmProfitCurve(farm.getId());
+            if (profits.isEmpty()) continue;
+
+            List<String> lossMonths = new ArrayList<>();
+            int consecutiveCount = 0;
+            int maxConsecutive = 0;
+
+            for (MonthlyProfitDTO dto : profits) {
+                Boolean isLoss = dto.getIsLoss();
+                if (isLoss != null && isLoss) {
+                    consecutiveCount++;
+                    lossMonths.add(dto.getMonth().toString());
+                    maxConsecutive = Math.max(maxConsecutive, consecutiveCount);
+                } else {
+                    consecutiveCount = 0;
+                    lossMonths.clear();
+                }
+            }
+
+            int currentConsecutive = 0;
+            List<String> currentLossMonths = new ArrayList<>();
+            for (int i = profits.size() - 1; i >= 0; i--) {
+                MonthlyProfitDTO dto = profits.get(i);
+                if (dto.getIsLoss() != null && dto.getIsLoss()) {
+                    currentConsecutive++;
+                    currentLossMonths.add(0, dto.getMonth().toString());
+                } else {
+                    break;
+                }
+            }
+
+            if (currentConsecutive >= consecutiveLossThreshold) {
+                warnings.add(LossWarningDTO.builder()
+                        .farmId(farm.getId())
+                        .farmName(farm.getName())
+                        .consecutiveLossMonths(currentConsecutive)
+                        .lossMonths(currentLossMonths)
+                        .suggestion("已连续" + currentConsecutive + "个月亏损，建议缩减养殖规模，优化成本结构。")
+                        .build());
+            }
+        }
+
+        warnings.sort(Comparator.comparing(LossWarningDTO::getConsecutiveLossMonths).reversed());
+        return warnings;
+    }
+
+    private MonthlyProfitDTO buildMonthlyProfitDTO(Farm farm, MonthlyCost cost, MonthlyProduction production, YearMonth month) {
+        BigDecimal feedCost = cost != null ? cost.getFeedCost() : BigDecimal.ZERO;
+        BigDecimal laborCost = cost != null ? cost.getLaborCost() : BigDecimal.ZERO;
+        BigDecimal vaccinationCost = cost != null ? cost.getVaccinationCost() : BigDecimal.ZERO;
+        BigDecimal depreciationCost = cost != null ? cost.getDepreciationCost() : BigDecimal.ZERO;
+        BigDecimal otherCost = cost != null ? cost.getOtherCost() : BigDecimal.ZERO;
+        BigDecimal totalCost = feedCost.add(laborCost).add(vaccinationCost).add(depreciationCost).add(otherCost);
+
+        BigDecimal eggProduction = production != null ? production.getEggProductionJin() : BigDecimal.ZERO;
+        BigDecimal avgPrice = production != null ? production.getAvgPricePerJin() : BigDecimal.ZERO;
+        BigDecimal totalRevenue = eggProduction.multiply(avgPrice);
+
+        BigDecimal costPerJin = null;
+        BigDecimal profitPerJin = null;
+        BigDecimal totalProfit = null;
+        Boolean isLoss = null;
+
+        if (eggProduction.compareTo(BigDecimal.ZERO) > 0) {
+            costPerJin = totalCost.divide(eggProduction, 4, RoundingMode.HALF_UP);
+            profitPerJin = avgPrice.subtract(costPerJin);
+            totalProfit = totalRevenue.subtract(totalCost);
+            isLoss = profitPerJin.compareTo(BigDecimal.ZERO) < 0;
+        }
+
+        return MonthlyProfitDTO.builder()
+                .farmId(farm.getId())
+                .farmName(farm.getName())
+                .month(month)
+                .feedCost(feedCost)
+                .laborCost(laborCost)
+                .vaccinationCost(vaccinationCost)
+                .depreciationCost(depreciationCost)
+                .otherCost(otherCost)
+                .totalCost(totalCost)
+                .eggProductionJin(eggProduction)
+                .avgPricePerJin(avgPrice)
+                .totalRevenue(totalRevenue)
+                .costPerJin(costPerJin)
+                .profitPerJin(profitPerJin)
+                .totalProfit(totalProfit)
+                .costStatus(cost != null ? cost.getStatus().name() : null)
+                .isLoss(isLoss)
+                .build();
+    }
+}
