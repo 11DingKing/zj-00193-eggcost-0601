@@ -105,28 +105,33 @@ public class ProfitService {
             List<MonthlyProfitDTO> dtos = entry.getValue();
             Set<Long> farmIds = dtos.stream().map(MonthlyProfitDTO::getFarmId).collect(Collectors.toSet());
 
-            BigDecimal totalProfit = dtos.stream()
-                    .map(MonthlyProfitDTO::getProfitPerJin)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal totalProduction = BigDecimal.ZERO;
+            BigDecimal totalProfitAmount = BigDecimal.ZERO;
+            BigDecimal totalCostAmount = BigDecimal.ZERO;
+            BigDecimal totalRevenueAmount = BigDecimal.ZERO;
 
-            BigDecimal totalCost = dtos.stream()
-                    .map(MonthlyProfitDTO::getCostPerJin)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            for (MonthlyProfitDTO dto : dtos) {
+                if (dto.getEggProductionJin() != null && dto.getEggProductionJin().compareTo(BigDecimal.ZERO) > 0) {
+                    BigDecimal production = dto.getEggProductionJin();
+                    totalProduction = totalProduction.add(production);
+                    if (dto.getProfitPerJin() != null) {
+                        totalProfitAmount = totalProfitAmount.add(dto.getProfitPerJin().multiply(production));
+                    }
+                    if (dto.getCostPerJin() != null) {
+                        totalCostAmount = totalCostAmount.add(dto.getCostPerJin().multiply(production));
+                    }
+                    if (dto.getAvgPricePerJin() != null) {
+                        totalRevenueAmount = totalRevenueAmount.add(dto.getAvgPricePerJin().multiply(production));
+                    }
+                }
+            }
 
-            BigDecimal totalPrice = dtos.stream()
-                    .map(MonthlyProfitDTO::getAvgPricePerJin)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-            int count = dtos.size();
-            if (count > 0) {
+            if (totalProduction.compareTo(BigDecimal.ZERO) > 0) {
                 result.add(IndustryYearlyAvgDTO.builder()
                         .year(entry.getKey())
-                        .avgProfitPerJin(totalProfit.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
-                        .avgCostPerJin(totalCost.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
-                        .avgPricePerJin(totalPrice.divide(BigDecimal.valueOf(count), 4, RoundingMode.HALF_UP))
+                        .avgProfitPerJin(totalProfitAmount.divide(totalProduction, 4, RoundingMode.HALF_UP))
+                        .avgCostPerJin(totalCostAmount.divide(totalProduction, 4, RoundingMode.HALF_UP))
+                        .avgPricePerJin(totalRevenueAmount.divide(totalProduction, 4, RoundingMode.HALF_UP))
                         .farmCount(farmIds.size())
                         .build());
             }
@@ -199,6 +204,8 @@ public class ProfitService {
         BigDecimal avgPrice = production != null ? production.getAvgPricePerJin() : BigDecimal.ZERO;
         BigDecimal totalRevenue = eggProduction.multiply(avgPrice);
 
+        BigDecimal breakEvenProfit = farm.getBreakEvenProfit() != null ? farm.getBreakEvenProfit() : BigDecimal.ZERO;
+
         BigDecimal costPerJin = null;
         BigDecimal profitPerJin = null;
         BigDecimal totalProfit = null;
@@ -208,7 +215,7 @@ public class ProfitService {
             costPerJin = totalCost.divide(eggProduction, 4, RoundingMode.HALF_UP);
             profitPerJin = avgPrice.subtract(costPerJin);
             totalProfit = totalRevenue.subtract(totalCost);
-            isLoss = profitPerJin.compareTo(BigDecimal.ZERO) < 0;
+            isLoss = profitPerJin.compareTo(breakEvenProfit) < 0;
         }
 
         return MonthlyProfitDTO.builder()
