@@ -218,6 +218,19 @@ public class ProfitService {
             isLoss = profitPerJin.compareTo(breakEvenProfit) < 0;
         }
 
+        BigDecimal feedProp = BigDecimal.ZERO;
+        BigDecimal laborProp = BigDecimal.ZERO;
+        BigDecimal vaccinationProp = BigDecimal.ZERO;
+        BigDecimal depreciationProp = BigDecimal.ZERO;
+        BigDecimal otherProp = BigDecimal.ZERO;
+        if (totalCost.compareTo(BigDecimal.ZERO) > 0) {
+            feedProp = feedCost.divide(totalCost, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+            laborProp = laborCost.divide(totalCost, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+            vaccinationProp = vaccinationCost.divide(totalCost, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+            depreciationProp = depreciationCost.divide(totalCost, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+            otherProp = otherCost.divide(totalCost, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+        }
+
         return MonthlyProfitDTO.builder()
                 .farmId(farm.getId())
                 .farmName(farm.getName())
@@ -236,6 +249,12 @@ public class ProfitService {
                 .totalProfit(totalProfit)
                 .costStatus(cost != null ? cost.getStatus().name() : null)
                 .isLoss(isLoss)
+                .feedCostProportion(feedProp)
+                .laborCostProportion(laborProp)
+                .vaccinationCostProportion(vaccinationProp)
+                .depreciationCostProportion(depreciationProp)
+                .otherCostProportion(otherProp)
+                .isTurningPoint(false)
                 .build();
     }
 }

@@ -31,4 +31,10 @@ public class MonthlyProfitDTO {
     private BigDecimal totalProfit;
     private String costStatus;
     private Boolean isLoss;
+    private BigDecimal feedCostProportion;
+    private BigDecimal laborCostProportion;
+    private BigDecimal vaccinationCostProportion;
+    private BigDecimal depreciationCostProportion;
+    private BigDecimal otherCostProportion;
+    private Boolean isTurningPoint;
 }
