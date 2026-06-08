@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
@@ -79,6 +80,48 @@ public class CostService {
     public MonthlyCost lockMonthlyCost(Long farmId, YearMonth month) {
         MonthlyCost cost = monthlyCostRepository.findByFarmIdAndCostMonth(farmId, month)
                 .orElseThrow(() -> new EntityNotFoundException("该月成本记录不存在"));
+        if (cost.getStatus() == CostStatus.MONTHLY_LOCKED) {
+            return cost;
+        }
+
+        MonthlyProduction production = monthlyProductionRepository
+                .findByFarmIdAndProductionMonth(farmId, month).orElse(null);
+        Farm farm = farmRepository.findById(farmId).orElseThrow();
+
+        BigDecimal feedCost = cost.getFeedCost();
+        BigDecimal laborCost = cost.getLaborCost();
+        BigDecimal vaccinationCost = cost.getVaccinationCost();
+        BigDecimal depreciationCost = cost.getDepreciationCost();
+        BigDecimal otherCost = cost.getOtherCost();
+        BigDecimal totalCost = feedCost.add(laborCost).add(vaccinationCost).add(depreciationCost).add(otherCost);
+
+        BigDecimal eggProduction = production != null ? production.getEggProductionJin() : BigDecimal.ZERO;
+        BigDecimal avgPrice = production != null ? production.getAvgPricePerJin() : BigDecimal.ZERO;
+        BigDecimal totalRevenue = eggProduction.multiply(avgPrice);
+
+        BigDecimal breakEvenProfit = farm.getBreakEvenProfit() != null ? farm.getBreakEvenProfit() : BigDecimal.ZERO;
+
+        BigDecimal costPerJin = null;
+        BigDecimal profitPerJin = null;
+        BigDecimal totalProfit = null;
+        Boolean isLoss = null;
+
+        if (eggProduction.compareTo(BigDecimal.ZERO) > 0) {
+            costPerJin = totalCost.divide(eggProduction, 4, RoundingMode.HALF_UP);
+            profitPerJin = avgPrice.subtract(costPerJin);
+            totalProfit = totalRevenue.subtract(totalCost);
+            isLoss = profitPerJin.compareTo(breakEvenProfit) < 0;
+        }
+
+        cost.setSnapshotBreakEvenProfit(breakEvenProfit);
+        cost.setSnapshotEggProductionJin(eggProduction);
+        cost.setSnapshotAvgPricePerJin(avgPrice);
+        cost.setSnapshotCostPerJin(costPerJin);
+        cost.setSnapshotProfitPerJin(profitPerJin);
+        cost.setSnapshotTotalProfit(totalProfit);
+        cost.setSnapshotTotalRevenue(totalRevenue);
+        cost.setSnapshotIsLoss(isLoss);
+
         cost.setStatus(CostStatus.MONTHLY_LOCKED);
         return monthlyCostRepository.save(cost);
     }

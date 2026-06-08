@@ -43,4 +43,28 @@ public class MonthlyCost {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CostStatus status = CostStatus.DRAFT;
+
+    @Column(name = "snapshot_break_even_profit", precision = 10, scale = 4)
+    private BigDecimal snapshotBreakEvenProfit;
+
+    @Column(name = "snapshot_egg_production_jin", precision = 12, scale = 2)
+    private BigDecimal snapshotEggProductionJin;
+
+    @Column(name = "snapshot_avg_price_per_jin", precision = 10, scale = 4)
+    private BigDecimal snapshotAvgPricePerJin;
+
+    @Column(name = "snapshot_cost_per_jin", precision = 10, scale = 4)
+    private BigDecimal snapshotCostPerJin;
+
+    @Column(name = "snapshot_profit_per_jin", precision = 10, scale = 4)
+    private BigDecimal snapshotProfitPerJin;
+
+    @Column(name = "snapshot_total_profit", precision = 14, scale = 2)
+    private BigDecimal snapshotTotalProfit;
+
+    @Column(name = "snapshot_total_revenue", precision = 14, scale = 2)
+    private BigDecimal snapshotTotalRevenue;
+
+    @Column(name = "snapshot_is_loss")
+    private Boolean snapshotIsLoss;
 }

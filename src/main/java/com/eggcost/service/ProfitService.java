@@ -52,8 +52,15 @@ public class ProfitService {
         allMonths.addAll(costMap.keySet());
         allMonths.addAll(prodMap.keySet());
 
+        if (allMonths.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        YearMonth firstMonth = allMonths.iterator().next();
+        YearMonth lastMonth = ((TreeSet<YearMonth>) allMonths).last();
+
         List<MonthlyProfitDTO> result = new ArrayList<>();
-        for (YearMonth month : allMonths) {
+        for (YearMonth month = firstMonth; !month.isAfter(lastMonth); month = month.plusMonths(1)) {
             result.add(buildMonthlyProfitDTO(farm, costMap.get(month), prodMap.get(month), month));
         }
         return result;
@@ -69,15 +76,9 @@ public class ProfitService {
         Map<YearMonth, MonthlyProduction> prodMap = productions.stream()
                 .collect(Collectors.toMap(MonthlyProduction::getProductionMonth, p -> p));
 
-        Set<YearMonth> allMonths = new TreeSet<>();
-        allMonths.addAll(costMap.keySet());
-        allMonths.addAll(prodMap.keySet());
-
         List<MonthlyProfitDTO> result = new ArrayList<>();
-        for (YearMonth month : allMonths) {
-            if (!month.isBefore(startMonth) && !month.isAfter(endMonth)) {
-                result.add(buildMonthlyProfitDTO(farm, costMap.get(month), prodMap.get(month), month));
-            }
+        for (YearMonth month = startMonth; !month.isAfter(endMonth); month = month.plusMonths(1)) {
+            result.add(buildMonthlyProfitDTO(farm, costMap.get(month), prodMap.get(month), month));
         }
         return result;
     }
@@ -152,28 +153,51 @@ public class ProfitService {
             List<String> lossMonths = new ArrayList<>();
             int consecutiveCount = 0;
             int maxConsecutive = 0;
+            boolean prevLoss = false;
 
             for (MonthlyProfitDTO dto : profits) {
                 Boolean isLoss = dto.getIsLoss();
-                if (isLoss != null && isLoss) {
-                    consecutiveCount++;
-                    lossMonths.add(dto.getMonth().toString());
-                    maxConsecutive = Math.max(maxConsecutive, consecutiveCount);
+                if (isLoss != null) {
+                    if (isLoss) {
+                        consecutiveCount++;
+                        lossMonths.add(dto.getMonth().toString());
+                        maxConsecutive = Math.max(maxConsecutive, consecutiveCount);
+                        prevLoss = true;
+                    } else {
+                        consecutiveCount = 0;
+                        lossMonths.clear();
+                        prevLoss = false;
+                    }
                 } else {
-                    consecutiveCount = 0;
-                    lossMonths.clear();
+                    if (prevLoss) {
+                        consecutiveCount++;
+                        lossMonths.add(dto.getMonth().toString());
+                        maxConsecutive = Math.max(maxConsecutive, consecutiveCount);
+                    }
                 }
             }
 
             int currentConsecutive = 0;
             List<String> currentLossMonths = new ArrayList<>();
+            boolean trailingLoss = false;
             for (int i = profits.size() - 1; i >= 0; i--) {
                 MonthlyProfitDTO dto = profits.get(i);
-                if (dto.getIsLoss() != null && dto.getIsLoss()) {
-                    currentConsecutive++;
-                    currentLossMonths.add(0, dto.getMonth().toString());
+                Boolean isLoss = dto.getIsLoss();
+                if (isLoss != null) {
+                    if (isLoss) {
+                        currentConsecutive++;
+                        currentLossMonths.add(0, dto.getMonth().toString());
+                        trailingLoss = true;
+                    } else {
+                        break;
+                    }
                 } else {
-                    break;
+                    if (trailingLoss || currentConsecutive > 0) {
+                        currentConsecutive++;
+                        currentLossMonths.add(0, dto.getMonth().toString());
+                    } else {
+                        break;
+                    }
                 }
             }
 
@@ -193,6 +217,8 @@ public class ProfitService {
     }
 
     private MonthlyProfitDTO buildMonthlyProfitDTO(Farm farm, MonthlyCost cost, MonthlyProduction production, YearMonth month) {
+        boolean isLocked = cost != null && cost.getStatus() == com.eggcost.enums.CostStatus.MONTHLY_LOCKED;
+
         BigDecimal feedCost = cost != null ? cost.getFeedCost() : BigDecimal.ZERO;
         BigDecimal laborCost = cost != null ? cost.getLaborCost() : BigDecimal.ZERO;
         BigDecimal vaccinationCost = cost != null ? cost.getVaccinationCost() : BigDecimal.ZERO;
@@ -200,22 +226,41 @@ public class ProfitService {
         BigDecimal otherCost = cost != null ? cost.getOtherCost() : BigDecimal.ZERO;
         BigDecimal totalCost = feedCost.add(laborCost).add(vaccinationCost).add(depreciationCost).add(otherCost);
 
-        BigDecimal eggProduction = production != null ? production.getEggProductionJin() : BigDecimal.ZERO;
-        BigDecimal avgPrice = production != null ? production.getAvgPricePerJin() : BigDecimal.ZERO;
-        BigDecimal totalRevenue = eggProduction.multiply(avgPrice);
+        BigDecimal eggProduction;
+        BigDecimal avgPrice;
+        BigDecimal totalRevenue;
+        BigDecimal breakEvenProfit;
+        BigDecimal costPerJin;
+        BigDecimal profitPerJin;
+        BigDecimal totalProfit;
+        Boolean isLoss;
 
-        BigDecimal breakEvenProfit = farm.getBreakEvenProfit() != null ? farm.getBreakEvenProfit() : BigDecimal.ZERO;
+        if (isLocked) {
+            eggProduction = cost.getSnapshotEggProductionJin() != null ? cost.getSnapshotEggProductionJin() : BigDecimal.ZERO;
+            avgPrice = cost.getSnapshotAvgPricePerJin() != null ? cost.getSnapshotAvgPricePerJin() : BigDecimal.ZERO;
+            totalRevenue = cost.getSnapshotTotalRevenue() != null ? cost.getSnapshotTotalRevenue() : BigDecimal.ZERO;
+            breakEvenProfit = cost.getSnapshotBreakEvenProfit() != null ? cost.getSnapshotBreakEvenProfit() : BigDecimal.ZERO;
+            costPerJin = cost.getSnapshotCostPerJin();
+            profitPerJin = cost.getSnapshotProfitPerJin();
+            totalProfit = cost.getSnapshotTotalProfit();
+            isLoss = cost.getSnapshotIsLoss();
+        } else {
+            eggProduction = production != null ? production.getEggProductionJin() : BigDecimal.ZERO;
+            avgPrice = production != null ? production.getAvgPricePerJin() : BigDecimal.ZERO;
+            totalRevenue = eggProduction.multiply(avgPrice);
+            breakEvenProfit = farm.getBreakEvenProfit() != null ? farm.getBreakEvenProfit() : BigDecimal.ZERO;
 
-        BigDecimal costPerJin = null;
-        BigDecimal profitPerJin = null;
-        BigDecimal totalProfit = null;
-        Boolean isLoss = null;
+            costPerJin = null;
+            profitPerJin = null;
+            totalProfit = null;
+            isLoss = null;
 
-        if (eggProduction.compareTo(BigDecimal.ZERO) > 0) {
-            costPerJin = totalCost.divide(eggProduction, 4, RoundingMode.HALF_UP);
-            profitPerJin = avgPrice.subtract(costPerJin);
-            totalProfit = totalRevenue.subtract(totalCost);
-            isLoss = profitPerJin.compareTo(breakEvenProfit) < 0;
+            if (eggProduction.compareTo(BigDecimal.ZERO) > 0) {
+                costPerJin = totalCost.divide(eggProduction, 4, RoundingMode.HALF_UP);
+                profitPerJin = avgPrice.subtract(costPerJin);
+                totalProfit = totalRevenue.subtract(totalCost);
+                isLoss = profitPerJin.compareTo(breakEvenProfit) < 0;
+            }
         }
 
         BigDecimal feedProp = BigDecimal.ZERO;
